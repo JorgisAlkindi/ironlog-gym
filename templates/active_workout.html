@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+{% block title %}Sesi Latihan — IronLog{% endblock %}
+
+{% block content %}
+<div class="space-y-5 py-2">
+  {% if not workout %}
+    <!-- Start Workout Hub -->
+    <div class="space-y-6">
+      <div>
+        <h1 class="text-2xl font-bold text-white">Mulai Sesi Latihan</h1>
+        <p class="text-sm text-slate-400 mt-1">Pilih salah satu program split Anda atau mulai latihan bebas.</p>
+      </div>
+
+      <!-- Start from Template -->
+      <section class="space-y-3">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Dari Template Split</h2>
+        {% if templates %}
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {% for tpl in templates %}
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <h3 class="font-bold text-white text-base">{{ tpl.name }}</h3>
+                  <p class="text-xs text-slate-400 mt-0.5">{{ tpl.exercises|length }} gerakan</p>
+                  <p class="text-xs text-slate-500 mt-2 line-clamp-2">
+                    {{ tpl.exercises | map(attribute='name') | join(', ') }}
+                  </p>
+                </div>
+                <form method="post" action="{{ url_for('main.start_workout_route') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="template_id" value="{{ tpl.id }}">
+                  <button type="submit"
+                          class="w-full min-h-[44px] py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+                    Mulai {{ tpl.name }}
+                  </button>
+                </form>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="bg-slate-900 border border-dashed border-slate-800 rounded-2xl p-5 text-sm text-slate-400">
+            Belum ada template split.
+            <a href="{{ url_for('main.programs') }}" class="text-emerald-400 font-semibold hover:underline">Buat di halaman Program &rarr;</a>
+          </div>
+        {% endif %}
+      </section>
+
+      <!-- Start Blank / Freestyle Workout -->
+      <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 max-w-lg">
+        <h2 class="text-lg font-bold text-white mb-3">Atau Mulai Latihan Bebas</h2>
+        <form method="post" action="{{ url_for('main.start_workout_route') }}" class="space-y-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div>
+            <label for="freestyle-name" class="block text-sm text-slate-300 mb-1">Nama Sesi</label>
+            <input type="text" id="freestyle-name" name="name" placeholder="Contoh: Full Body, Upper Day"
+                   class="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+          </div>
+          <div>
+            <label for="freestyle-date" class="block text-sm text-slate-300 mb-1">Tanggal</label>
+            <input type="date" id="freestyle-date" name="workout_date" value="{{ today }}"
+                   class="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500">
+          </div>
+          <button type="submit"
+                  class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm transition">
+            Mulai Latihan Kosong
+          </button>
+        </form>
+      </section>
+    </div>
+
+  {% else %}
+    <!-- Active Workout Session -->
+    <div id="active-workout-root" data-workout-id="{{ workout.id }}" class="space-y-4">
+      <!-- Session Header -->
+      <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold {{ 'bg-emerald-500/15 text-emerald-400' if workout.status == 'active' else 'bg-slate-800 text-slate-300' }}">
+              {{ 'SESI AKTIF' if workout.status == 'active' else 'SELESAI' }}
+            </span>
+            <span class="text-xs text-slate-400">{{ workout.workout_date_str }}</span>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-bold text-white mt-1">{{ workout.name }}</h1>
+          <div class="flex gap-4 text-xs text-slate-300 mt-1.5">
+            <span><strong id="session-total-sets" class="text-white">{{ workout.total_sets }}</strong> Set</span>
+            <span><strong id="session-total-volume" class="text-emerald-400">{{ "{:,.0f}".format(workout.total_volume) }}</strong> kg Volume</span>
+          </div>
+        </div>
+
+        <div class="flex gap-2">
+          <form method="post" action="{{ url_for('main.finish_workout_route', workout_id=workout.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit"
+                    class="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+              {{ 'Selesaikan Latihan' if workout.status == 'active' else 'Simpan & Ke Riwayat' }}
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Rest Timer Panel -->
+      <section class="sticky top-14 z-20 bg-slate-900/95 backdrop-blur border border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-lg">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="text-center">
+              <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Rest Timer</p>
+              <p id="timer-display" class="text-2xl sm:text-3xl font-mono font-bold text-emerald-400 tabular-nums">01:30</p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="timer-toggle-btn"
+                      class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs sm:text-sm">
+                Mulai
+              </button>
+              <button type="button" id="timer-reset-btn"
+                      class="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 text-slate-200 text-xs sm:text-sm">
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" data-seconds="60" class="timer-preset px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:border-emerald-500">60d</button>
+            <button type="button" data-seconds="90" class="timer-preset px-2.5 py-1.5 rounded-lg bg-slate-950 border border-emerald-500/60 text-xs text-emerald-300">90d</button>
+            <button type="button" data-seconds="120" class="timer-preset px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:border-emerald-500">120d</button>
+            <button type="button" data-seconds="180" class="timer-preset px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:border-emerald-500">180d</button>
+            <button type="button" id="timer-plus15" class="px-2 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-200">+15d</button>
+          </div>
+        </div>
+        <label class="mt-2 inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
+          <input type="checkbox" id="auto-start-timer" checked class="w-3.5 h-3.5 rounded bg-slate-950 border-slate-700 text-emerald-500">
+          Otomatis mulai timer istirahat setelah mencatat set
+        </label>
+      </section>
+
+      <!-- Exercises List -->
+      <div id="workout-exercises-container" class="space-y-4">
+        {% for ex in workout.exercises %}
+          <section class="exercise-card bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3" data-exercise-id="{{ ex.id }}">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="text-lg font-bold text-white">{{ ex.name }}</h2>
+                  {% if ex.muscle_group %}
+                    <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">{{ ex.muscle_group }}</span>
+                  {% endif %}
+                </div>
+                <p class="text-xs text-slate-400 mt-0.5">
+                  Target: {{ ex.target_sets }} set &times; {{ ex.target_reps }} rep
+                  {% if ex.pr_weight > 0 %}
+                    &middot; <span class="text-amber-400 font-semibold">PR Saat Ini: {{ ex.pr_weight }} kg &times; {{ ex.pr_reps }}</span>
+                  {% endif %}
+                </p>
+              </div>
+              <button type="button" onclick="removeWorkoutExercise({{ ex.id }}, this)"
+                      class="text-xs text-slate-500 hover:text-rose-400 px-2 py-1 rounded-lg hover:bg-slate-800 transition">
+                Hapus
+              </button>
+            </div>
+
+            <!-- Logged Sets Table -->
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm text-left">
+                <thead>
+                  <tr class="text-[11px] uppercase text-slate-500 border-b border-slate-800">
+                    <th class="py-2 pr-2">Set</th>
+                    <th class="py-2 px-2">Beban (kg)</th>
+                    <th class="py-2 px-2">Reps</th>
+                    <th class="py-2 px-2">Volume</th>
+                    <th class="py-2 pl-2 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody class="sets-tbody divide-y divide-slate-800/70">
+                  {% for s in ex.sets %}
+                    <tr data-set-id="{{ s.id }}">
+                      <td class="py-2.5 pr-2 font-semibold text-slate-300">#{{ s.set_number }}</td>
+                      <td class="py-2.5 px-2 font-bold text-white">{{ s.weight }} kg</td>
+                      <td class="py-2.5 px-2 text-slate-200">{{ s.reps }}</td>
+                      <td class="py-2.5 px-2 text-xs text-slate-400">{{ s.volume }} kg</td>
+                      <td class="py-2.5 pl-2 text-right">
+                        <button type="button" onclick="deleteLoggedSet({{ s.id }}, this)"
+                                class="text-xs text-rose-400 hover:text-rose-300 px-2 py-1 rounded">Hapus</button>
+                      </td>
+                    </tr>
+                  {% else %}
+                    <tr class="empty-set-row">
+                      <td colspan="5" class="py-3 text-center text-xs text-slate-500">Belum ada set tercatat untuk gerakan ini.</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Quick Add Set Form -->
+            {% set last_set = ex.sets[-1] if ex.sets else none %}
+            <form class="log-set-form grid grid-cols-12 gap-2 pt-2 border-t border-slate-800/80" data-exercise-id="{{ ex.id }}">
+              <div class="col-span-6 sm:col-span-4">
+                <label class="block text-[11px] text-slate-400 mb-1">Beban (kg)</label>
+                <div class="flex items-center">
+                  <button type="button" onclick="adjustInput(this, -2.5, 0)"
+                          class="h-11 px-2.5 rounded-l-xl bg-slate-800 text-slate-200 text-xs font-bold hover:bg-slate-700">-2.5</button>
+                  <input type="number" step="0.5" min="0" name="weight" required inputmode="decimal"
+                         value="{{ last_set.weight if last_set else (ex.pr_weight if ex.pr_weight > 0 else 20) }}"
+                         class="w-full h-11 px-2 bg-slate-950 border-y border-slate-800 text-center text-white font-semibold focus:outline-none focus:border-emerald-500">
+                  <button type="button" onclick="adjustInput(this, 2.5, 0)"
+                          class="h-11 px-2.5 rounded-r-xl bg-slate-800 text-slate-200 text-xs font-bold hover:bg-slate-700">+2.5</button>
+                </div>
+              </div>
+
+              <div class="col-span-6 sm:col-span-4">
+                <label class="block text-[11px] text-slate-400 mb-1">Repetisi</label>
+                <div class="flex items-center">
+                  <button type="button" onclick="adjustInput(this, -1, 1)"
+                          class="h-11 px-3 rounded-l-xl bg-slate-800 text-slate-200 text-sm font-bold hover:bg-slate-700">-</button>
+                  <input type="number" step="1" min="1" name="reps" required inputmode="numeric"
+                         value="{{ last_set.reps if last_set else 10 }}"
+                         class="w-full h-11 px-2 bg-slate-950 border-y border-slate-800 text-center text-white font-semibold focus:outline-none focus:border-emerald-500">
+                  <button type="button" onclick="adjustInput(this, 1, 1)"
+                          class="h-11 px-3 rounded-r-xl bg-slate-800 text-slate-200 text-sm font-bold hover:bg-slate-700">+</button>
+                </div>
+              </div>
+
+              <div class="col-span-12 sm:col-span-4 flex items-end">
+                <button type="submit"
+                        class="w-full h-11 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition active:scale-[0.98]">
+                  + Catat Set
+                </button>
+              </div>
+            </form>
+          </section>
+        {% endfor %}
+      </div>
+
+      <!-- Add Exercise to Active Workout -->
+      <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5">
+        <h2 class="text-base font-bold text-white mb-3">Tambah Gerakan ke Sesi Ini</h2>
+        <form id="add-exercise-form" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <div class="sm:col-span-5">
+            <input type="text" name="name" list="known-exercises-list" required placeholder="Nama gerakan (mis. Bench Press)"
+                   class="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500">
+          </div>
+          <div class="sm:col-span-3">
+            <input type="text" name="muscle_group" placeholder="Otot (opsional)"
+                   class="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500">
+          </div>
+          <div class="sm:col-span-2">
+            <input type="text" name="target_reps" value="8-12" placeholder="Rep target"
+                   class="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm text-center focus:outline-none focus:border-emerald-500">
+          </div>
+          <div class="sm:col-span-2">
+            <button type="submit"
+                    class="w-full min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 font-semibold text-sm transition">
+              + Tambah
+            </button>
+          </div>
+        </form>
+        <datalist id="known-exercises-list">
+          {% for ex_name in known_exercises %}
+            <option value="{{ ex_name }}">
+          {% endfor %}
+        </datalist>
+      </section>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

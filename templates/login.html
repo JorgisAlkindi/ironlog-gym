@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Masuk — IronLog{% endblock %}
+
+{% block content %}
+<div class="max-w-md mx-auto mt-6 sm:mt-12">
+  <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl">
+    <div class="mb-6">
+      <h1 class="text-2xl font-bold text-white">Masuk ke Akun</h1>
+      <p class="text-sm text-slate-400 mt-1">Catat latihan, pantau progressive overload, dan pecahkan PR Anda.</p>
+    </div>
+
+    <form method="post" action="{{ url_for('auth.login', next=request.args.get('next', '')) }}" class="space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div>
+        <label for="identifier" class="block text-sm font-medium text-slate-300 mb-1.5">Username atau Email</label>
+        <input type="text" id="identifier" name="identifier" value="{{ identifier }}" required autocomplete="username"
+               placeholder="contoh: budi atau budi@email.com"
+               class="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+      </div>
+
+      <div>
+        <label for="password" class="block text-sm font-medium text-slate-300 mb-1.5">Password</label>
+        <input type="password" id="password" name="password" required autocomplete="current-password"
+               placeholder="Masukkan password"
+               class="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+      </div>
+
+      <label class="flex items-center gap-2 text-sm text-slate-400 cursor-pointer select-none">
+        <input type="checkbox" name="remember" value="1"
+               class="w-4 h-4 rounded border-slate-700 bg-slate-950 text-emerald-500 focus:ring-emerald-500">
+        Ingat sesi saya
+      </label>
+
+      <button type="submit"
+              class="w-full min-h-[46px] py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition active:scale-[0.99]">
+        Masuk
+      </button>
+    </form>
+
+    <p class="text-center text-sm text-slate-400 mt-6">
+      Belum punya akun?
+      <a href="{{ url_for('auth.register') }}" class="text-emerald-400 hover:text-emerald-300 font-medium">Daftar sekarang</a>
+    </p>
+  </div>
+</div>
+{% endblock %}

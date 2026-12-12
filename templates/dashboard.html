@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — IronLog{% endblock %}
+
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-6 py-2">
+  <!-- Hero Greeting & Quick Start -->
+  <section class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-br from-slate-900 to-slate-900/60 border border-slate-800 rounded-2xl p-5">
+    <div>
+      <p class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">Dashboard Pribadi</p>
+      <h1 class="text-2xl font-bold text-white mt-0.5">Halo, {{ current_user.username }}!</h1>
+      <p class="text-sm text-slate-400 mt-1">
+        {% if summary.active_workout %}
+          Anda memiliki sesi aktif: <span class="text-emerald-300 font-medium">{{ summary.active_workout.name }}</span>.
+        {% else %}
+          Siap meningkatkan progres hari ini?
+        {% endif %}
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2.5">
+      {% if summary.active_workout %}
+        <a href="{{ url_for('main.workout_session', workout_id=summary.active_workout.id) }}"
+           class="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+          Lanjutkan Sesi Aktif &rarr;
+        </a>
+      {% else %}
+        <a href="{{ url_for('main.workout_hub') }}"
+           class="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+          + Mulai Latihan
+        </a>
+      {% endif %}
+      <a href="{{ url_for('main.programs') }}"
+         class="min-h-[44px] inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-sm transition">
+        Kelola Program
+      </a>
+    </div>
+  </section>
+
+  <!-- KPI Stats -->
+  <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <p class="text-xs text-slate-400">Total Sesi Selesai</p>
+      <p class="text-2xl font-bold text-white mt-1">{{ summary.total_workouts }}</p>
+      <p class="text-xs text-emerald-400 mt-1">{{ summary.workouts_last_7d }} sesi (7 hari)</p>
+    </div>
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <p class="text-xs text-slate-400">Total Volume</p>
+      <p class="text-2xl font-bold text-white mt-1">{{ "{:,.0f}".format(summary.total_volume) }} <span class="text-sm font-normal text-slate-400">kg</span></p>
+      <p class="text-xs text-slate-400 mt-1">{{ summary.total_sets }} set tercatat</p>
+    </div>
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <p class="text-xs text-slate-400">Rekor PR Gerakan</p>
+      <p class="text-2xl font-bold text-amber-400 mt-1">{{ summary.pr_count }}</p>
+      <p class="text-xs text-slate-400 mt-1">gerakan terlacak</p>
+    </div>
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <p class="text-xs text-slate-400">Template Split</p>
+      <p class="text-2xl font-bold text-white mt-1">{{ templates|length }}</p>
+      <a href="{{ url_for('main.programs') }}" class="text-xs text-emerald-400 hover:underline mt-1 inline-block">Lihat split &rarr;</a>
+    </div>
+  </section>
+
+  <!-- Progressive Overload Chart -->
+  <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+      <div>
+        <h2 class="text-lg font-bold text-white">Grafik Progressive Overload</h2>
+        <p class="text-xs text-slate-400">Pantau kenaikan beban maksimal, estimasi 1RM, atau total volume per gerakan.</p>
+      </div>
+
+      {% if summary.exercises %}
+      <div class="flex flex-col sm:flex-row gap-2">
+        <select id="progress-exercise-select"
+                class="min-h-[40px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500">
+          {% for ex_name in summary.exercises %}
+            <option value="{{ ex_name }}" {% if ex_name == default_exercise %}selected{% endif %}>{{ ex_name }}</option>
+          {% endfor %}
+        </select>
+
+        <div class="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs">
+          <button type="button" data-metric="max_weight"
+                  class="metric-btn px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold">Max kg</button>
+          <button type="button" data-metric="est_1rm"
+                  class="metric-btn px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-white">Est. 1RM</button>
+          <button type="button" data-metric="total_volume"
+                  class="metric-btn px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-white">Volume</button>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if summary.exercises %}
+      <div class="relative h-64 sm:h-72 w-full">
+        <canvas id="progressChart"></canvas>
+      </div>
+      <div id="chart-meta" class="mt-3 flex flex-wrap gap-4 text-xs text-slate-400"></div>
+    {% else %}
+      <div class="py-12 text-center border border-dashed border-slate-800 rounded-xl">
+        <p class="text-slate-400 text-sm">Belum ada data set latihan untuk ditampilkan di grafik.</p>
+        <a href="{{ url_for('main.workout_hub') }}" class="inline-block mt-3 text-sm font-semibold text-emerald-400 hover:underline">
+          Mulai sesi latihan pertama &rarr;
+        </a>
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- Latest Workout & Top PRs -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <!-- Latest Workout Summary -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-white">Ringkasan Latihan Terakhir</h2>
+        <a href="{{ url_for('main.history') }}" class="text-xs text-emerald-400 hover:underline">Semua riwayat</a>
+      </div>
+
+      {% if summary.latest_workout %}
+        {% set lw = summary.latest_workout %}
+        <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-4 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-white">{{ lw.name }}</h3>
+              <p class="text-xs text-slate-400 mt-0.5">{{ lw.workout_date_str }}</p>
+            </div>
+            <span class="text-xs px-2.5 py-1 rounded-full font-medium {{ 'bg-emerald-500/15 text-emerald-400' if lw.status == 'completed' else 'bg-amber-500/15 text-amber-300' }}">
+              {{ 'Selesai' if lw.status == 'completed' else 'Aktif' }}
+            </span>
+          </div>
+
+          <div class="flex gap-4 text-xs text-slate-300 border-y border-slate-800/80 py-2.5">
+            <span><strong class="text-white">{{ lw.exercises|length }}</strong> Gerakan</span>
+            <span><strong class="text-white">{{ lw.total_sets }}</strong> Set</span>
+            <span><strong class="text-emerald-400">{{ "{:,.0f}".format(lw.total_volume) }} kg</strong> Volume</span>
+          </div>
+
+          {% if lw.exercises %}
+            <ul class="space-y-1.5 text-sm">
+              {% for ex in lw.exercises[:5] %}
+                <li class="flex items-center justify-between text-slate-300">
+                  <span class="truncate pr-2">{{ ex.name }}</span>
+                  <span class="text-xs text-slate-400 shrink-0">
+                    {% if ex.sets %}
+                      {{ ex.sets|length }} set &middot; max {{ ex.sets|map(attribute='weight')|max }} kg
+                    {% else %}
+                      Belum ada set
+                    {% endif %}
+                  </span>
+                </li>
+              {% endfor %}
+              {% if lw.exercises|length > 5 %}
+                <li class="text-xs text-slate-500">+{{ lw.exercises|length - 5 }} gerakan lainnya</li>
+              {% endif %}
+            </ul>
+          {% endif %}
+
+          <div class="pt-1">
+            <a href="{{ url_for('main.workout_session', workout_id=lw.id) }}"
+               class="text-xs font-semibold text-emerald-400 hover:underline">
+              {{ 'Buka Sesi Aktif →' if lw.status == 'active' else 'Lihat / Edit Sesi →' }}
+            </a>
+          </div>
+        </div>
+      {% else %}
+        <div class="py-8 text-center border border-dashed border-slate-800 rounded-xl text-sm text-slate-400">
+          Belum ada latihan yang tercatat.
+        </div>
+      {% endif %}
+    </section>
+
+    <!-- Top PRs -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-white">Rekor Pribadi (PR) Teratas</h2>
+        <a href="{{ url_for('main.history') }}#pr-section" class="text-xs text-emerald-400 hover:underline">Semua PR</a>
+      </div>
+
+      {% if summary.top_prs %}
+        <div class="space-y-2.5">
+          {% for pr in summary.top_prs %}
+            <div class="flex items-center justify-between bg-slate-950/70 border border-slate-800/80 rounded-xl px-4 py-3">
+              <div>
+                <p class="font-semibold text-white text-sm">{{ pr.exercise_name }}</p>
+                <p class="text-xs text-slate-400">{{ pr.workout_date }} &middot; Est. 1RM {{ pr.est_1rm }} kg</p>
+              </div>
+              <div class="text-right">
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-sm">
+                  {{ pr.weight }} kg &times; {{ pr.reps }}
+                </span>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="py-8 text-center border border-dashed border-slate-800 rounded-xl text-sm text-slate-400">
+          Rekor PR akan muncul otomatis saat Anda mencatat set latihan.
+        </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.__INITIAL_PROGRESS__ = {{ initial_progress | tojson }};
+  window.__INITIAL_EXERCISE__ = {{ default_exercise | tojson }};
+</script>
+{% endblock %}

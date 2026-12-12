@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}IronLog — Catat Progres Gym{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              400: '#34d399',
+              500: '#10b981',
+              600: '#059669',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Smooth scrollbar and tap highlight polish for mobile */
+    * { -webkit-tap-highlight-color: transparent; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type=number] { -moz-appearance: textfield; }
+  </style>
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-emerald-500/30">
+  <!-- Top Navbar -->
+  <header class="sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800/80">
+    <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between">
+      <a href="{{ url_for('main.dashboard') if current_user.is_authenticated else url_for('auth.login') }}"
+         class="flex items-center gap-2.5 font-bold tracking-tight text-lg">
+        <span class="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 flex items-center justify-center">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6.5 7v10M17.5 7v10M3 9.5v5M21 9.5v5M6.5 12h11"/>
+          </svg>
+        </span>
+        <span>Iron<span class="text-emerald-400">Log</span></span>
+      </a>
+
+      {% if current_user.is_authenticated %}
+      <nav class="hidden md:flex items-center gap-1 text-sm font-medium">
+        <a href="{{ url_for('main.dashboard') }}"
+           class="px-3 py-2 rounded-lg transition {{ 'bg-slate-800 text-emerald-400' if request.endpoint == 'main.dashboard' else 'text-slate-300 hover:text-white hover:bg-slate-900' }}">
+          Dashboard
+        </a>
+        <a href="{{ url_for('main.programs') }}"
+           class="px-3 py-2 rounded-lg transition {{ 'bg-slate-800 text-emerald-400' if request.endpoint == 'main.programs' else 'text-slate-300 hover:text-white hover:bg-slate-900' }}">
+          Program
+        </a>
+        <a href="{{ url_for('main.workout_hub') }}"
+           class="px-3 py-2 rounded-lg transition {{ 'bg-emerald-500 text-slate-950 font-semibold' if request.endpoint in ('main.workout_hub', 'main.workout_session') else 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25' }}">
+          + Latihan
+        </a>
+        <a href="{{ url_for('main.history') }}"
+           class="px-3 py-2 rounded-lg transition {{ 'bg-slate-800 text-emerald-400' if request.endpoint == 'main.history' else 'text-slate-300 hover:text-white hover:bg-slate-900' }}">
+          Riwayat & PR
+        </a>
+      </nav>
+
+      <div class="flex items-center gap-2.5">
+        <span class="text-xs sm:text-sm text-slate-300 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-full truncate max-w-[130px]">
+          {{ current_user.username }}
+        </span>
+        <form method="post" action="{{ url_for('auth.logout') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit"
+                  class="text-xs sm:text-sm text-slate-400 hover:text-rose-400 px-2.5 py-1.5 rounded-lg hover:bg-slate-900 transition">
+            Keluar
+          </button>
+        </form>
+      </div>
+      {% else %}
+      <div class="flex items-center gap-2 text-sm">
+        <a href="{{ url_for('auth.login') }}" class="px-3 py-1.5 rounded-lg text-slate-300 hover:text-white">Masuk</a>
+        <a href="{{ url_for('auth.register') }}" class="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold hover:bg-emerald-400">Daftar</a>
+      </div>
+      {% endif %}
+    </div>
+  </header>
+
+  <!-- Flash Messages -->
+  <div class="max-w-5xl mx-auto px-4 pt-3">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="space-y-2 mb-3">
+          {% for category, message in messages %}
+            {% set style =
+              'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' if category == 'success' else
+              'bg-rose-500/15 border-rose-500/40 text-rose-300' if category == 'error' else
+              'bg-amber-500/15 border-amber-500/40 text-amber-300' if category == 'warning' else
+              'bg-sky-500/15 border-sky-500/40 text-sky-300' %}
+            <div class="px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3 {{ style }}">
+              <span>{{ message }}</span>
+              <button type="button" onclick="this.parentElement.remove()" class="opacity-70 hover:opacity-100 text-base leading-none">&times;</button>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed top-16 right-4 left-4 sm:left-auto sm:w-80 z-50 space-y-2 pointer-events-none"></div>
+
+  <!-- Main Content -->
+  <main class="max-w-5xl mx-auto px-4 pt-2 pb-24 md:pb-10">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Mobile Bottom Navigation -->
+  {% if current_user.is_authenticated %}
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur border-t border-slate-800">
+    <div class="grid grid-cols-4 h-16 max-w-lg mx-auto text-[11px] font-medium">
+      <a href="{{ url_for('main.dashboard') }}"
+         class="flex flex-col items-center justify-center gap-1 {{ 'text-emerald-400' if request.endpoint == 'main.dashboard' else 'text-slate-400' }}">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0h6"/>
+        </svg>
+        <span>Dashboard</span>
+      </a>
+      <a href="{{ url_for('main.programs') }}"
+         class="flex flex-col items-center justify-center gap-1 {{ 'text-emerald-400' if request.endpoint == 'main.programs' else 'text-slate-400' }}">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+        </svg>
+        <span>Program</span>
+      </a>
+      <a href="{{ url_for('main.workout_hub') }}"
+         class="flex flex-col items-center justify-center gap-1 {{ 'text-emerald-400 font-semibold' if request.endpoint in ('main.workout_hub', 'main.workout_session') else 'text-slate-300' }}">
+        <span class="w-8 h-8 -mt-1 rounded-full flex items-center justify-center {{ 'bg-emerald-500 text-slate-950' if request.endpoint in ('main.workout_hub', 'main.workout_session') else 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' }}">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+          </svg>
+        </span>
+        <span>Latihan</span>
+      </a>
+      <a href="{{ url_for('main.history') }}"
+         class="flex flex-col items-center justify-center gap-1 {{ 'text-emerald-400' if request.endpoint == 'main.history' else 'text-slate-400' }}">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <span>Riwayat</span>
+      </a>
+    </div>
+  </nav>
+  {% endif %}
+
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
