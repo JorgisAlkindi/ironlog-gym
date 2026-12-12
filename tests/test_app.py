@@ -7,48 +7,24 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app import create_app
-from config import Config
-from db import create_connection, init_db
-
-
-TEST_DB_NAME = "gym_tracker_test"
-
-
-def _test_config() -> dict:
-    base = Config()
-    return {
-        "TESTING": True,
-        "SECRET_KEY": "test-secret-key",
-        "DB_HOST": base.DB_HOST,
-        "DB_USER": base.DB_USER,
-        "DB_PASSWORD": base.DB_PASSWORD,
-        "DB_PORT": base.DB_PORT,
-        "DB_NAME": TEST_DB_NAME,
-    }
+from config import BASE_DIR, Config
+from db import create_connection
 
 
 @pytest.fixture()
-def app_instance():
-    cfg = _test_config()
-    # Drop test database before each test for clean isolation
-    server_conn = create_connection(cfg, include_database=False)
-    try:
-        with server_conn.cursor() as cur:
-            cur.execute(f"DROP DATABASE IF EXISTS `{TEST_DB_NAME}`")
-        server_conn.commit()
-    finally:
-        server_conn.close()
+def test_db_path(tmp_path):
+    return str(tmp_path / "test_gym_tracker.db")
 
+
+@pytest.fixture()
+def app_instance(test_db_path):
+    cfg = {
+        "TESTING": True,
+        "SECRET_KEY": "test-secret-key",
+        "DATABASE_PATH": test_db_path,
+    }
     app = create_app(test_config=cfg, auto_init_db=True)
     yield app
-
-    server_conn = create_connection(cfg, include_database=False)
-    try:
-        with server_conn.cursor() as cur:
-            cur.execute(f"DROP DATABASE IF EXISTS `{TEST_DB_NAME}`")
-        server_conn.commit()
-    finally:
-        server_conn.close()
 
 
 @pytest.fixture()
@@ -71,19 +47,25 @@ def _register_and_login(client, username: str, email: str, password: str = "secr
     return resp
 
 
-def test_init_db_creates_database_and_four_tables(app_instance):
-    cfg = _test_config()
-    conn = create_connection(cfg, include_database=True)
+def test_default_config_points_to_project_sqlite_file():
+    cfg = Config()
+    assert cfg.DATABASE_PATH == os.path.join(BASE_DIR, "gym_tracker.db")
+
+
+def test_init_db_creates_sqlite_file_and_four_tables(app_instance, test_db_path):
+    assert os.path.exists(test_db_path)
+    conn = create_connection({"DATABASE_PATH": test_db_path})
     try:
-        with conn.cursor() as cur:
-            cur.execute("SHOW TABLES")
-            tables = {list(row.values())[0] for row in cur.fetchall()}
+        cur = conn.cursor()
+        cur.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        tables = {row["name"] for row in cur.fetchall()}
+        cur.close()
         assert {"users", "workouts", "exercises", "sets"}.issubset(tables)
     finally:
         conn.close()
 
 
-def test_auth_flow_and_route_protection(client, app_instance):
+def test_auth_flow_and_route_protection(client, app_instance, test_db_path):
     for path in ("/", "/programs", "/workout", "/history", "/api/progress?exercise=Squat"):
         res = client.get(path, follow_redirects=False)
         assert res.status_code == 302
@@ -91,12 +73,13 @@ def test_auth_flow_and_route_protection(client, app_instance):
 
     _register_and_login(client, "andi", "andi@example.com", "mypassword1")
 
-    # Verify password is hashed in DB
-    conn = create_connection(_test_config(), include_database=True)
+    # Verify password is hashed in SQLite DB
+    conn = create_connection({"DATABASE_PATH": test_db_path})
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT password_hash FROM users WHERE username = %s", ("andi",))
-            row = cur.fetchone()
+        cur = conn.cursor()
+        cur.execute("SELECT password_hash FROM users WHERE username = ?", ("andi",))
+        row = cur.fetchone()
+        cur.close()
         assert row is not None
         assert row["password_hash"] != "mypassword1"
         assert len(row["password_hash"]) > 20
@@ -136,7 +119,7 @@ def test_auth_flow_and_route_protection(client, app_instance):
     assert "/" == good_login.headers["Location"]
 
 
-def test_program_templates_crud_and_start_session(client):
+def test_program_templates_crud_and_start_session(client, test_db_path):
     _register_and_login(client, "budi", "budi@example.com")
 
     res = client.post(
@@ -155,11 +138,12 @@ def test_program_templates_crud_and_start_session(client):
     assert b"Push Day" in res.data
     assert b"Bench Press" in res.data
 
-    conn = create_connection(_test_config(), include_database=True)
+    conn = create_connection({"DATABASE_PATH": test_db_path})
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM workouts WHERE name = 'Push Day' AND is_template = 1")
-            tpl_id = cur.fetchone()["id"]
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM workouts WHERE name = 'Push Day' AND is_template = 1")
+        tpl_id = cur.fetchone()["id"]
+        cur.close()
     finally:
         conn.close()
 
@@ -259,7 +243,7 @@ def test_set_logging_pr_detection_and_progressive_overload(client):
     assert s4.status_code == 201
     assert s4.get_json()["is_pr"] is True
 
-    # Progressive overload endpoint
+    # Progressive overload endpoint (and dashboard rendering)
     prog = client.get("/api/progress?exercise=Bench%20Press")
     assert prog.status_code == 200
     points = prog.get_json()["points"]
@@ -269,6 +253,10 @@ def test_set_logging_pr_detection_and_progressive_overload(client):
     assert points[1]["date"] == "2026-12-08"
     assert points[1]["max_weight"] == 70.0
 
+    dash = client.get("/")
+    assert dash.status_code == 200
+    assert b"Bench Press" in dash.data
+
     # History & PR page
     hist = client.get("/history")
     assert hist.status_code == 200
@@ -276,7 +264,7 @@ def test_set_logging_pr_detection_and_progressive_overload(client):
     assert b"2026-12-08" in hist.data
 
 
-def test_multi_user_data_isolation(app_instance):
+def test_multi_user_data_isolation(app_instance, test_db_path):
     client_a = app_instance.test_client()
     client_b = app_instance.test_client()
 
@@ -309,11 +297,12 @@ def test_multi_user_data_isolation(app_instance):
     )
     set_a_id = set_a.get_json()["set"]["id"]
 
-    conn = create_connection(_test_config(), include_database=True)
+    conn = create_connection({"DATABASE_PATH": test_db_path})
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM workouts WHERE name = 'Rahasia A' AND is_template = 1")
-            tpl_a_id = cur.fetchone()["id"]
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM workouts WHERE name = 'Rahasia A' AND is_template = 1")
+        tpl_a_id = cur.fetchone()["id"]
+        cur.close()
     finally:
         conn.close()
 

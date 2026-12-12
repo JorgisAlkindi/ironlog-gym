@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-from datetime import date, datetime
-from decimal import Decimal
+from contextlib import closing
+from datetime import date, datetime, timedelta
+import sqlite3
 from typing import Any
-import pymysql
 
 
 def _to_float(val: Any) -> float:
     if val is None:
         return 0.0
-    if isinstance(val, Decimal):
-        return float(val)
     return float(val)
 
 
@@ -26,33 +24,34 @@ def _format_date(val: Any) -> str:
 # Users
 # ---------------------------------------------------------------------------
 
-def get_user_by_id(conn: pymysql.connections.Connection, user_id: int) -> dict[str, Any] | None:
-    with conn.cursor() as cur:
+def get_user_by_id(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "SELECT id, username, email, password_hash, created_at FROM users WHERE id = %s",
+            "SELECT id, username, email, password_hash, created_at FROM users WHERE id = ?",
             (user_id,),
         )
         return cur.fetchone()
 
 
 def get_user_by_identifier(
-    conn: pymysql.connections.Connection, identifier: str
+    conn: sqlite3.Connection, identifier: str
 ) -> dict[str, Any] | None:
     cleaned = identifier.strip()
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT id, username, email, password_hash, created_at "
-            "FROM users WHERE username = %s OR email = %s",
+            "FROM users WHERE username = ? OR LOWER(email) = LOWER(?)",
             (cleaned, cleaned),
         )
         return cur.fetchone()
 
 
-def user_exists(conn: pymysql.connections.Connection, username: str, email: str) -> str | None:
+def user_exists(conn: sqlite3.Connection, username: str, email: str) -> str | None:
     """Return conflicting field name ('username' or 'email') if already taken, else None."""
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "SELECT username, email FROM users WHERE username = %s OR email = %s",
+            "SELECT username, email FROM users "
+            "WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)",
             (username.strip(), email.strip().lower()),
         )
         row = cur.fetchone()
@@ -64,14 +63,14 @@ def user_exists(conn: pymysql.connections.Connection, username: str, email: str)
 
 
 def create_user(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     username: str,
     email: str,
     password_hash: str,
 ) -> int:
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
+            "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
             (username.strip(), email.strip().lower(), password_hash),
         )
         user_id = cur.lastrowid
@@ -83,21 +82,21 @@ def create_user(
 # Program Templates (workouts with is_template = 1)
 # ---------------------------------------------------------------------------
 
-def list_templates(conn: pymysql.connections.Connection, user_id: int) -> list[dict[str, Any]]:
-    with conn.cursor() as cur:
+def list_templates(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT id, name, notes, started_at FROM workouts "
-            "WHERE user_id = %s AND is_template = 1 ORDER BY id DESC",
+            "WHERE user_id = ? AND is_template = 1 ORDER BY id DESC",
             (user_id,),
         )
         templates = cur.fetchall()
         if not templates:
             return []
         template_ids = [t["id"] for t in templates]
-        placeholders = ", ".join(["%s"] * len(template_ids))
+        placeholders = ", ".join(["?"] * len(template_ids))
         cur.execute(
             f"SELECT id, workout_id, name, muscle_group, target_sets, target_reps, sort_order "
-            f"FROM exercises WHERE user_id = %s AND workout_id IN ({placeholders}) "
+            f"FROM exercises WHERE user_id = ? AND workout_id IN ({placeholders}) "
             f"ORDER BY sort_order ASC, id ASC",
             [user_id, *template_ids],
         )
@@ -113,12 +112,12 @@ def list_templates(conn: pymysql.connections.Connection, user_id: int) -> list[d
 
 
 def get_template(
-    conn: pymysql.connections.Connection, user_id: int, template_id: int
+    conn: sqlite3.Connection, user_id: int, template_id: int
 ) -> dict[str, Any] | None:
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT id, name, notes FROM workouts "
-            "WHERE id = %s AND user_id = %s AND is_template = 1",
+            "WHERE id = ? AND user_id = ? AND is_template = 1",
             (template_id, user_id),
         )
         tpl = cur.fetchone()
@@ -126,7 +125,7 @@ def get_template(
             return None
         cur.execute(
             "SELECT id, name, muscle_group, target_sets, target_reps, sort_order "
-            "FROM exercises WHERE workout_id = %s AND user_id = %s "
+            "FROM exercises WHERE workout_id = ? AND user_id = ? "
             "ORDER BY sort_order ASC, id ASC",
             (template_id, user_id),
         )
@@ -135,17 +134,18 @@ def get_template(
 
 
 def create_template(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     name: str,
     notes: str,
     exercises_data: list[dict[str, Any]],
 ) -> int:
-    with conn.cursor() as cur:
+    today_str = date.today().isoformat()
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "INSERT INTO workouts (user_id, name, is_template, status, workout_date, notes) "
-            "VALUES (%s, %s, 1, 'template', CURDATE(), %s)",
-            (user_id, name.strip(), notes.strip() or None),
+            "VALUES (?, ?, 1, 'template', ?, ?)",
+            (user_id, name.strip(), today_str, notes.strip() or None),
         )
         tpl_id = int(cur.lastrowid)
         for idx, ex in enumerate(exercises_data):
@@ -155,7 +155,7 @@ def create_template(
             cur.execute(
                 "INSERT INTO exercises "
                 "(user_id, workout_id, name, muscle_group, target_sets, target_reps, sort_order) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     user_id,
                     tpl_id,
@@ -171,28 +171,28 @@ def create_template(
 
 
 def update_template(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     template_id: int,
     name: str,
     notes: str,
     exercises_data: list[dict[str, Any]],
 ) -> bool:
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "SELECT id FROM workouts WHERE id = %s AND user_id = %s AND is_template = 1",
+            "SELECT id FROM workouts WHERE id = ? AND user_id = ? AND is_template = 1",
             (template_id, user_id),
         )
         if not cur.fetchone():
             return False
 
         cur.execute(
-            "UPDATE workouts SET name = %s, notes = %s "
-            "WHERE id = %s AND user_id = %s AND is_template = 1",
+            "UPDATE workouts SET name = ?, notes = ? "
+            "WHERE id = ? AND user_id = ? AND is_template = 1",
             (name.strip(), notes.strip() or None, template_id, user_id),
         )
         cur.execute(
-            "DELETE FROM exercises WHERE workout_id = %s AND user_id = %s",
+            "DELETE FROM exercises WHERE workout_id = ? AND user_id = ?",
             (template_id, user_id),
         )
         for idx, ex in enumerate(exercises_data):
@@ -202,7 +202,7 @@ def update_template(
             cur.execute(
                 "INSERT INTO exercises "
                 "(user_id, workout_id, name, muscle_group, target_sets, target_reps, sort_order) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     user_id,
                     template_id,
@@ -217,10 +217,10 @@ def update_template(
     return True
 
 
-def delete_template(conn: pymysql.connections.Connection, user_id: int, template_id: int) -> bool:
-    with conn.cursor() as cur:
+def delete_template(conn: sqlite3.Connection, user_id: int, template_id: int) -> bool:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "DELETE FROM workouts WHERE id = %s AND user_id = %s AND is_template = 1",
+            "DELETE FROM workouts WHERE id = ? AND user_id = ? AND is_template = 1",
             (template_id, user_id),
         )
         deleted = cur.rowcount > 0
@@ -228,7 +228,7 @@ def delete_template(conn: pymysql.connections.Connection, user_id: int, template
     return deleted
 
 
-def seed_starter_ppl(conn: pymysql.connections.Connection, user_id: int) -> list[int]:
+def seed_starter_ppl(conn: sqlite3.Connection, user_id: int) -> list[int]:
     """Create starter Push, Pull, Legs split templates for the user."""
     starter = [
         (
@@ -275,11 +275,11 @@ def seed_starter_ppl(conn: pymysql.connections.Connection, user_id: int) -> list
 # Active Workouts & Set Logging
 # ---------------------------------------------------------------------------
 
-def get_active_workout(conn: pymysql.connections.Connection, user_id: int) -> dict[str, Any] | None:
-    with conn.cursor() as cur:
+def get_active_workout(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT id FROM workouts "
-            "WHERE user_id = %s AND is_template = 0 AND status = 'active' "
+            "WHERE user_id = ? AND is_template = 0 AND status = 'active' "
             "ORDER BY started_at DESC, id DESC LIMIT 1",
             (user_id,),
         )
@@ -290,7 +290,7 @@ def get_active_workout(conn: pymysql.connections.Connection, user_id: int) -> di
 
 
 def start_workout(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     name: str | None = None,
     template_id: int | None = None,
@@ -314,11 +314,11 @@ def start_workout(
 
     chosen_date = workout_date or date.today().isoformat()
 
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "INSERT INTO workouts "
             "(user_id, name, is_template, template_id, status, workout_date) "
-            "VALUES (%s, %s, 0, %s, 'active', %s)",
+            "VALUES (?, ?, 0, ?, 'active', ?)",
             (user_id, resolved_name, resolved_tpl_id, chosen_date),
         )
         workout_id = int(cur.lastrowid)
@@ -327,7 +327,7 @@ def start_workout(
             cur.execute(
                 "INSERT INTO exercises "
                 "(user_id, workout_id, name, muscle_group, target_sets, target_reps, sort_order) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     user_id,
                     workout_id,
@@ -343,13 +343,13 @@ def start_workout(
 
 
 def get_workout_detail(
-    conn: pymysql.connections.Connection, user_id: int, workout_id: int
+    conn: sqlite3.Connection, user_id: int, workout_id: int
 ) -> dict[str, Any] | None:
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT id, user_id, name, is_template, template_id, status, "
             "workout_date, started_at, completed_at, notes "
-            "FROM workouts WHERE id = %s AND user_id = %s AND is_template = 0",
+            "FROM workouts WHERE id = ? AND user_id = ? AND is_template = 0",
             (workout_id, user_id),
         )
         workout = cur.fetchone()
@@ -358,7 +358,7 @@ def get_workout_detail(
 
         cur.execute(
             "SELECT id, workout_id, name, muscle_group, target_sets, target_reps, sort_order "
-            "FROM exercises WHERE workout_id = %s AND user_id = %s "
+            "FROM exercises WHERE workout_id = ? AND user_id = ? "
             "ORDER BY sort_order ASC, id ASC",
             (workout_id, user_id),
         )
@@ -366,7 +366,7 @@ def get_workout_detail(
 
         cur.execute(
             "SELECT id, exercise_id, set_number, weight, reps, is_completed, logged_at "
-            "FROM sets WHERE workout_id = %s AND user_id = %s "
+            "FROM sets WHERE workout_id = ? AND user_id = ? "
             "ORDER BY exercise_id ASC, set_number ASC, id ASC",
             (workout_id, user_id),
         )
@@ -400,7 +400,7 @@ def get_workout_detail(
 
 
 def add_exercise_to_workout(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     workout_id: int,
     name: str,
@@ -412,9 +412,9 @@ def add_exercise_to_workout(
     if not clean_name:
         raise ValueError("Nama gerakan wajib diisi.")
 
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "SELECT id FROM workouts WHERE id = %s AND user_id = %s AND is_template = 0",
+            "SELECT id FROM workouts WHERE id = ? AND user_id = ? AND is_template = 0",
             (workout_id, user_id),
         )
         if not cur.fetchone():
@@ -422,7 +422,7 @@ def add_exercise_to_workout(
 
         cur.execute(
             "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order "
-            "FROM exercises WHERE workout_id = %s AND user_id = %s",
+            "FROM exercises WHERE workout_id = ? AND user_id = ?",
             (workout_id, user_id),
         )
         next_order = int(cur.fetchone()["next_order"])
@@ -430,7 +430,7 @@ def add_exercise_to_workout(
         cur.execute(
             "INSERT INTO exercises "
             "(user_id, workout_id, name, muscle_group, target_sets, target_reps, sort_order) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 user_id,
                 workout_id,
@@ -460,11 +460,11 @@ def add_exercise_to_workout(
 
 
 def remove_exercise_from_workout(
-    conn: pymysql.connections.Connection, user_id: int, exercise_id: int
+    conn: sqlite3.Connection, user_id: int, exercise_id: int
 ) -> bool:
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "DELETE FROM exercises WHERE id = %s AND user_id = %s",
+            "DELETE FROM exercises WHERE id = ? AND user_id = ?",
             (exercise_id, user_id),
         )
         deleted = cur.rowcount > 0
@@ -473,7 +473,7 @@ def remove_exercise_from_workout(
 
 
 def _get_best_set_for_exercise(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     exercise_name: str,
     exclude_set_id: int | None = None,
@@ -483,16 +483,16 @@ def _get_best_set_for_exercise(
         "FROM sets s "
         "JOIN exercises e ON s.exercise_id = e.id "
         "JOIN workouts w ON s.workout_id = w.id "
-        "WHERE s.user_id = %s AND w.user_id = %s AND w.is_template = 0 "
-        "AND LOWER(TRIM(e.name)) = LOWER(TRIM(%s)) "
+        "WHERE s.user_id = ? AND w.user_id = ? AND w.is_template = 0 "
+        "AND LOWER(TRIM(e.name)) = LOWER(TRIM(?)) "
     )
     params: list[Any] = [user_id, user_id, exercise_name]
     if exclude_set_id is not None:
-        sql += "AND s.id != %s "
+        sql += "AND s.id != ? "
         params.append(exclude_set_id)
-    sql += "ORDER BY s.weight DESC, s.reps DESC, s.logged_at ASC LIMIT 1"
+    sql += "ORDER BY s.weight DESC, s.reps DESC, s.logged_at ASC, s.id ASC LIMIT 1"
 
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(sql, params)
         row = cur.fetchone()
     if not row:
@@ -506,7 +506,7 @@ def _get_best_set_for_exercise(
 
 
 def log_set(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     workout_id: int,
     exercise_id: int,
@@ -518,12 +518,12 @@ def log_set(
     if reps <= 0:
         raise ValueError("Repetisi harus lebih dari 0.")
 
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT e.id, e.name "
             "FROM exercises e "
             "JOIN workouts w ON e.workout_id = w.id "
-            "WHERE e.id = %s AND e.workout_id = %s AND e.user_id = %s AND w.is_template = 0",
+            "WHERE e.id = ? AND e.workout_id = ? AND e.user_id = ? AND w.is_template = 0",
             (exercise_id, workout_id, user_id),
         )
         ex_row = cur.fetchone()
@@ -542,14 +542,14 @@ def log_set(
 
         cur.execute(
             "SELECT COALESCE(MAX(set_number), 0) + 1 AS next_num "
-            "FROM sets WHERE exercise_id = %s AND user_id = %s",
+            "FROM sets WHERE exercise_id = ? AND user_id = ?",
             (exercise_id, user_id),
         )
         next_num = int(cur.fetchone()["next_num"])
 
         cur.execute(
             "INSERT INTO sets (user_id, workout_id, exercise_id, set_number, weight, reps) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
+            "VALUES (?, ?, ?, ?, ?, ?)",
             (user_id, workout_id, exercise_id, next_num, round(weight, 2), reps),
         )
         set_id = int(cur.lastrowid)
@@ -568,28 +568,28 @@ def log_set(
     }
 
 
-def delete_set(conn: pymysql.connections.Connection, user_id: int, set_id: int) -> bool:
-    with conn.cursor() as cur:
+def delete_set(conn: sqlite3.Connection, user_id: int, set_id: int) -> bool:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "SELECT id, exercise_id FROM sets WHERE id = %s AND user_id = %s",
+            "SELECT id, exercise_id FROM sets WHERE id = ? AND user_id = ?",
             (set_id, user_id),
         )
         row = cur.fetchone()
         if not row:
             return False
         ex_id = int(row["exercise_id"])
-        cur.execute("DELETE FROM sets WHERE id = %s AND user_id = %s", (set_id, user_id))
+        cur.execute("DELETE FROM sets WHERE id = ? AND user_id = ?", (set_id, user_id))
 
         # Renumber remaining sets sequentially for clean display
         cur.execute(
-            "SELECT id FROM sets WHERE exercise_id = %s AND user_id = %s "
+            "SELECT id FROM sets WHERE exercise_id = ? AND user_id = ? "
             "ORDER BY set_number ASC, id ASC",
             (ex_id, user_id),
         )
         remaining = cur.fetchall()
         for idx, r in enumerate(remaining, start=1):
             cur.execute(
-                "UPDATE sets SET set_number = %s WHERE id = %s AND user_id = %s",
+                "UPDATE sets SET set_number = ? WHERE id = ? AND user_id = ?",
                 (idx, r["id"], user_id),
             )
     conn.commit()
@@ -597,28 +597,29 @@ def delete_set(conn: pymysql.connections.Connection, user_id: int, set_id: int) 
 
 
 def finish_workout(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     workout_id: int,
     notes: str | None = None,
 ) -> bool:
-    with conn.cursor() as cur:
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "UPDATE workouts "
-            "SET status = 'completed', completed_at = COALESCE(completed_at, NOW()), "
-            "notes = COALESCE(%s, notes) "
-            "WHERE id = %s AND user_id = %s AND is_template = 0",
-            (notes.strip() if notes else None, workout_id, user_id),
+            "SET status = 'completed', completed_at = COALESCE(completed_at, ?), "
+            "notes = COALESCE(?, notes) "
+            "WHERE id = ? AND user_id = ? AND is_template = 0",
+            (now_str, notes.strip() if notes else None, workout_id, user_id),
         )
         updated = cur.rowcount > 0
     conn.commit()
     return updated
 
 
-def delete_workout(conn: pymysql.connections.Connection, user_id: int, workout_id: int) -> bool:
-    with conn.cursor() as cur:
+def delete_workout(conn: sqlite3.Connection, user_id: int, workout_id: int) -> bool:
+    with closing(conn.cursor()) as cur:
         cur.execute(
-            "DELETE FROM workouts WHERE id = %s AND user_id = %s AND is_template = 0",
+            "DELETE FROM workouts WHERE id = ? AND user_id = ? AND is_template = 0",
             (workout_id, user_id),
         )
         deleted = cur.rowcount > 0
@@ -630,22 +631,22 @@ def delete_workout(conn: pymysql.connections.Connection, user_id: int, workout_i
 # Dashboard, Progressive Overload, History & Personal Records
 # ---------------------------------------------------------------------------
 
-def _get_pr_map(conn: pymysql.connections.Connection, user_id: int) -> dict[str, dict[str, Any]]:
+def _get_pr_map(conn: sqlite3.Connection, user_id: int) -> dict[str, dict[str, Any]]:
     """Return map of lowercase exercise name -> PR dict for this user."""
     records = get_personal_records(conn, user_id)
     return {rec["exercise_key"]: rec for rec in records}
 
 
 def get_personal_records(
-    conn: pymysql.connections.Connection, user_id: int
+    conn: sqlite3.Connection, user_id: int
 ) -> list[dict[str, Any]]:
     """Compute highest weight (and best reps at that weight) per exercise for a single user."""
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT "
             "  LOWER(TRIM(e.name)) AS exercise_key, "
-            "  MIN(TRIM(e.name)) AS display_name, "
-            "  MAX(s.weight) AS max_weight, "
+            "  TRIM(e.name) AS display_name, "
+            "  s.weight AS max_weight, "
             "  s.reps, "
             "  w.workout_date, "
             "  w.id AS workout_id, "
@@ -654,9 +655,8 @@ def get_personal_records(
             "FROM sets s "
             "JOIN exercises e ON s.exercise_id = e.id "
             "JOIN workouts w ON s.workout_id = w.id "
-            "WHERE s.user_id = %s AND w.user_id = %s AND w.is_template = 0 "
-            "GROUP BY LOWER(TRIM(e.name)), s.weight, s.reps, w.workout_date, w.id, s.id, s.logged_at "
-            "ORDER BY exercise_key ASC, s.weight DESC, s.reps DESC, s.logged_at ASC",
+            "WHERE s.user_id = ? AND w.user_id = ? AND w.is_template = 0 "
+            "ORDER BY exercise_key ASC, s.weight DESC, s.reps DESC, s.logged_at ASC, s.id ASC",
             (user_id, user_id),
         )
         rows = cur.fetchall()
@@ -683,15 +683,15 @@ def get_personal_records(
     return sorted(best_by_ex.values(), key=lambda r: (-r["weight"], r["exercise_name"].lower()))
 
 
-def get_user_exercise_names(conn: pymysql.connections.Connection, user_id: int) -> list[str]:
+def get_user_exercise_names(conn: sqlite3.Connection, user_id: int) -> list[str]:
     """Return distinct exercise names logged with sets by this user."""
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT MIN(TRIM(e.name)) AS name "
             "FROM exercises e "
             "JOIN workouts w ON e.workout_id = w.id "
             "JOIN sets s ON s.exercise_id = e.id "
-            "WHERE e.user_id = %s AND w.user_id = %s AND w.is_template = 0 "
+            "WHERE e.user_id = ? AND w.user_id = ? AND w.is_template = 0 "
             "GROUP BY LOWER(TRIM(e.name)) "
             "ORDER BY COUNT(s.id) DESC, name ASC",
             (user_id, user_id),
@@ -699,12 +699,12 @@ def get_user_exercise_names(conn: pymysql.connections.Connection, user_id: int) 
         return [r["name"] for r in cur.fetchall()]
 
 
-def get_all_known_exercise_names(conn: pymysql.connections.Connection, user_id: int) -> list[str]:
+def get_all_known_exercise_names(conn: sqlite3.Connection, user_id: int) -> list[str]:
     """Return distinct exercise names from user's templates and workouts for autocomplete."""
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT MIN(TRIM(name)) AS name FROM exercises "
-            "WHERE user_id = %s GROUP BY LOWER(TRIM(name)) ORDER BY name ASC",
+            "WHERE user_id = ? GROUP BY LOWER(TRIM(name)) ORDER BY name ASC",
             (user_id,),
         )
         user_names = [r["name"] for r in cur.fetchall()]
@@ -734,12 +734,12 @@ def get_all_known_exercise_names(conn: pymysql.connections.Connection, user_id: 
 
 
 def get_exercise_progress(
-    conn: pymysql.connections.Connection, user_id: int, exercise_name: str
+    conn: sqlite3.Connection, user_id: int, exercise_name: str
 ) -> list[dict[str, Any]]:
     """Return progressive overload series grouped by workout date for Chart.js."""
     if not exercise_name.strip():
         return []
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT "
             "  w.workout_date, "
@@ -751,8 +751,8 @@ def get_exercise_progress(
             "FROM sets s "
             "JOIN exercises e ON s.exercise_id = e.id "
             "JOIN workouts w ON s.workout_id = w.id "
-            "WHERE s.user_id = %s AND w.user_id = %s AND w.is_template = 0 "
-            "AND LOWER(TRIM(e.name)) = LOWER(TRIM(%s)) "
+            "WHERE s.user_id = ? AND w.user_id = ? AND w.is_template = 0 "
+            "AND LOWER(TRIM(e.name)) = LOWER(TRIM(?)) "
             "GROUP BY w.workout_date "
             "ORDER BY w.workout_date ASC",
             (user_id, user_id, exercise_name.strip()),
@@ -772,20 +772,21 @@ def get_exercise_progress(
     ]
 
 
-def get_dashboard_summary(conn: pymysql.connections.Connection, user_id: int) -> dict[str, Any]:
-    with conn.cursor() as cur:
+def get_dashboard_summary(conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
+    seven_days_ago = (date.today() - timedelta(days=7)).isoformat()
+    with closing(conn.cursor()) as cur:
         cur.execute(
             "SELECT COUNT(*) AS total_workouts "
-            "FROM workouts WHERE user_id = %s AND is_template = 0 AND status = 'completed'",
+            "FROM workouts WHERE user_id = ? AND is_template = 0 AND status = 'completed'",
             (user_id,),
         )
         total_workouts = int(cur.fetchone()["total_workouts"])
 
         cur.execute(
             "SELECT COUNT(*) AS recent_workouts "
-            "FROM workouts WHERE user_id = %s AND is_template = 0 "
-            "AND status = 'completed' AND workout_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)",
-            (user_id,),
+            "FROM workouts WHERE user_id = ? AND is_template = 0 "
+            "AND status = 'completed' AND workout_date >= ?",
+            (user_id, seven_days_ago),
         )
         workouts_last_7d = int(cur.fetchone()["recent_workouts"])
 
@@ -793,7 +794,7 @@ def get_dashboard_summary(conn: pymysql.connections.Connection, user_id: int) ->
             "SELECT COALESCE(SUM(s.weight * s.reps), 0) AS total_volume, COUNT(s.id) AS total_sets "
             "FROM sets s "
             "JOIN workouts w ON s.workout_id = w.id "
-            "WHERE s.user_id = %s AND w.user_id = %s AND w.is_template = 0",
+            "WHERE s.user_id = ? AND w.user_id = ? AND w.is_template = 0",
             (user_id, user_id),
         )
         agg = cur.fetchone()
@@ -802,7 +803,7 @@ def get_dashboard_summary(conn: pymysql.connections.Connection, user_id: int) ->
 
         cur.execute(
             "SELECT id, name, workout_date, status, started_at, completed_at "
-            "FROM workouts WHERE user_id = %s AND is_template = 0 "
+            "FROM workouts WHERE user_id = ? AND is_template = 0 "
             "ORDER BY workout_date DESC, started_at DESC, id DESC LIMIT 1",
             (user_id,),
         )
@@ -830,35 +831,35 @@ def get_dashboard_summary(conn: pymysql.connections.Connection, user_id: int) ->
 
 
 def get_workout_history(
-    conn: pymysql.connections.Connection,
+    conn: sqlite3.Connection,
     user_id: int,
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> list[dict[str, Any]]:
     sql = (
         "SELECT id, name, status, workout_date, started_at, completed_at, notes "
-        "FROM workouts WHERE user_id = %s AND is_template = 0 "
+        "FROM workouts WHERE user_id = ? AND is_template = 0 "
     )
     params: list[Any] = [user_id]
     if start_date:
-        sql += "AND workout_date >= %s "
+        sql += "AND workout_date >= ? "
         params.append(start_date)
     if end_date:
-        sql += "AND workout_date <= %s "
+        sql += "AND workout_date <= ? "
         params.append(end_date)
     sql += "ORDER BY workout_date DESC, started_at DESC, id DESC"
 
-    with conn.cursor() as cur:
+    with closing(conn.cursor()) as cur:
         cur.execute(sql, params)
         workouts = cur.fetchall()
         if not workouts:
             return []
 
         w_ids = [w["id"] for w in workouts]
-        placeholders = ", ".join(["%s"] * len(w_ids))
+        placeholders = ", ".join(["?"] * len(w_ids))
         cur.execute(
             f"SELECT id, workout_id, name, muscle_group, sort_order "
-            f"FROM exercises WHERE user_id = %s AND workout_id IN ({placeholders}) "
+            f"FROM exercises WHERE user_id = ? AND workout_id IN ({placeholders}) "
             f"ORDER BY sort_order ASC, id ASC",
             [user_id, *w_ids],
         )
@@ -866,7 +867,7 @@ def get_workout_history(
 
         cur.execute(
             f"SELECT id, workout_id, exercise_id, set_number, weight, reps "
-            f"FROM sets WHERE user_id = %s AND workout_id IN ({placeholders}) "
+            f"FROM sets WHERE user_id = ? AND workout_id IN ({placeholders}) "
             f"ORDER BY set_number ASC, id ASC",
             [user_id, *w_ids],
         )

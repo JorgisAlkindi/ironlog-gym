@@ -1,6 +1,6 @@
 # IronLog — Gym Progress Tracker (Multi-User)
 
-Aplikasi web mobile-friendly (responsive) untuk mencatat progres latihan gym multi-user menggunakan **Python (Flask)**, **MySQL**, dan **HTML / Tailwind CSS / JavaScript / Chart.js**.
+Aplikasi web mobile-friendly (responsive) untuk mencatat progres latihan gym multi-user menggunakan **Python (Flask)**, **SQLite** (`gym_tracker.db` secara default), dan **HTML / Tailwind CSS / JavaScript / Chart.js**.
 
 ## Fitur Utama
 
@@ -18,33 +18,28 @@ Aplikasi web mobile-friendly (responsive) untuk mencatat progres latihan gym mul
 5. **Riwayat & Rekor Pribadi (PR)**
    - Filter riwayat latihan berdasarkan tanggal dan deteksi otomatis Personal Record (PR) tertinggi per gerakan milik pengguna.
 
-## Konfigurasi `.env` (Default XAMPP)
+## Konfigurasi `.env` (Default SQLite)
 
 ```env
-DB_HOST=localhost
-DB_USER=root
-DB_PASSWORD=
-DB_PORT=3306
-DB_NAME=gym_tracker
+DATABASE_PATH=gym_tracker.db
 SECRET_KEY=dev-secret-key-change-in-production
 FLASK_DEBUG=0
 PORT=5000
 ```
 
-Saat aplikasi pertama kali dijalankan, `db.init_db()` otomatis membuat database `gym_tracker` dan 4 tabel (`users`, `workouts`, `exercises`, `sets`) jika belum tersedia.
+Saat aplikasi pertama kali dijalankan, `db.init_db()` otomatis membuat file database `gym_tracker.db` di folder proyek dan 4 tabel (`users`, `workouts`, `exercises`, `sets`) jika belum tersedia.
 
 ## Menjalankan Secara Lokal
 
-1. Pastikan MySQL (mis. dari XAMPP) sudah berjalan di port `3306`.
-2. Aktifkan virtual environment dan pasang dependensi:
+1. Pasang dependensi:
    ```powershell
    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
-3. Jalankan aplikasi:
+2. Jalankan aplikasi:
    ```powershell
    .\.venv\Scripts\python.exe app.py
    ```
-4. Buka di browser: `http://localhost:5000` (atau lewat HP di jaringan Wi-Fi yang sama menggunakan IP lokal komputer pada port `5000`).
+3. Buka di browser: `http://localhost:5000` (atau lewat HP di jaringan Wi-Fi yang sama menggunakan IP lokal komputer pada port `5000`).
 
 ## Pengujian Otomatis
 
@@ -52,12 +47,30 @@ Saat aplikasi pertama kali dijalankan, `db.init_db()` otomatis membuat database 
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-## Deployment ke Cloud Hosting
+## Deployment ke PythonAnywhere (Gratis) & Cloud Hosting
 
-- Aplikasi berjalan di `host='0.0.0.0'` dan membaca port dari environment variable `PORT` (default `5000`).
-- Untuk server Linux/cloud (Railway, Render, VPS, dll.), gunakan `gunicorn` dari `requirements.txt`:
-  ```bash
-  gunicorn app:create_app() --bind 0.0.0.0:$PORT
-  ```
-  (atau jalankan `python app.py` langsung).
-- Pastikan seluruh variabel `.env` (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_PORT`, `DB_NAME`, `SECRET_KEY`) diisi pada konfigurasi environment cloud Anda.
+1. Clone repositori di console PythonAnywhere:
+   ```bash
+   git clone https://github.com/JorgisAlkindi/ironlog-gym.git
+   cd ironlog-gym
+   ```
+2. Buat virtualenv dan pasang dependensi:
+   ```bash
+   mkvirtualenv ironlog-env --python=/usr/bin/python3.10
+   pip install -r requirements.txt
+   ```
+3. Buat file `.env` (salin dari `.env.example`) dan isi `SECRET_KEY` acak yang panjang.
+4. Pada tab **Web** di PythonAnywhere, atur **Source code** dan **Working directory** ke folder proyek, lalu pada file **WSGI configuration** arahkan ke `wsgi.py`:
+   ```python
+   import sys
+   path = '/home/USERNAME/ironlog-gym'
+   if path not in sys.path:
+       sys.path.insert(0, path)
+
+   from wsgi import application
+   ```
+5. Untuk hosting cloud lain (Render, Railway, VPS), jalankan:
+   ```bash
+   gunicorn wsgi:application --bind 0.0.0.0:$PORT
+   ```
+   atau `python app.py` (berjalan di `host='0.0.0.0'`).
